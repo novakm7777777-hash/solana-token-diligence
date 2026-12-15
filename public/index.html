@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solana Token Diligence — CoinGecko × Solana</title>
+<style>
+  :root { --bg:#0b0e14; --card:#141a24; --line:#232c3d; --txt:#e6edf3; --dim:#8b98a9; --good:#3fb68b; --warn:#e3b341; --bad:#f47067; --accent:#9945ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--txt); }
+  .wrap { max-width:920px; margin:0 auto; padding:28px 18px 48px; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  .sub { color:var(--dim); margin:0 0 20px; font-size:14px; }
+  .badge { display:inline-block; font-size:11px; padding:2px 8px; border-radius:99px; border:1px solid var(--warn); color:var(--warn); margin-left:8px; vertical-align:middle; }
+  .badge.live { border-color:var(--good); color:var(--good); }
+  form { display:flex; gap:8px; margin-bottom:10px; }
+  input { flex:1; background:var(--card); border:1px solid var(--line); border-radius:10px; color:var(--txt); padding:12px 14px; font-size:14px; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:10px; padding:12px 18px; font-size:14px; cursor:pointer; }
+  button.ghost { background:var(--card); border:1px solid var(--line); color:var(--txt); }
+  .samples { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; margin-top:16px; }
+  .head { display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap; }
+  .price { font-size:26px; font-weight:700; }
+  .dim { color:var(--dim); font-size:13px; }
+  .scorebox { text-align:center; min-width:130px; }
+  .score { font-size:44px; font-weight:800; line-height:1; }
+  .bar { height:8px; background:#0d1117; border-radius:99px; overflow:hidden; margin-top:8px; }
+  .bar > div { height:100%; }
+  table { width:100%; border-collapse:collapse; margin-top:6px; }
+  td, th { padding:9px 6px; border-bottom:1px solid var(--line); vertical-align:top; font-size:14px; text-align:left; }
+  .fbar { width:110px; height:7px; background:#0d1117; border-radius:99px; overflow:hidden; display:inline-block; vertical-align:middle; margin-right:8px; }
+  .fbar > div { height:100%; background:var(--accent); }
+  .src { color:var(--dim); font-size:12px; }
+  .flag { background:#2a1618; border:1px solid #5a2326; color:#ffb4ac; border-radius:10px; padding:10px 12px; margin:8px 0; font-size:14px; }
+  .ok { color:var(--good); font-size:14px; }
+  canvas { width:100%; height:90px; display:block; }
+  footer { color:var(--dim); font-size:12px; margin-top:26px; }
+  .err { color:var(--bad); white-space:pre-wrap; font-size:14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Solana Token Diligence <span id="mode" class="badge">…</span></h1>
+  <p class="sub">Paste any Solana token mint address. Get a transparent 0–100 due-diligence score — every factor shows its data and its source. Not financial advice.</p>
+
+  <form id="f">
+    <input id="addr" placeholder="Solana mint address, e.g. DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" autocomplete="off">
+    <button type="submit">Analyze</button>
+  </form>
+  <div class="samples" id="samples"></div>
+  <div id="out"></div>
+
+  <footer>Market data: <b>CoinGecko API</b> · Onchain data: <b>Solana JSON-RPC</b> · Built for the CoinGecko × Superteam Long Tail hackathon (Analytics, Data &amp; Media track). Scores are heuristics for research, not investment advice.</footer>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const fmtUsd = (n) => n == null ? 'n/a' : '$' + Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(n);
+const fmtPrice = (n) => n == null ? 'n/a' : '$' + (n >= 1 ? n.toLocaleString('en-US', { maximumFractionDigits: 4 }) : n.toPrecision(3));
+const levelColor = (l) => l.startsWith('Low') ? 'var(--good)' : l.startsWith('Moderate') ? 'var(--warn)' : 'var(--bad)';
+
+async function init() {
+  const h = await (await fetch('/api/health')).json();
+  const b = $('#mode');
+  b.textContent = h.mode === 'demo' ? 'DEMO DATA' : 'LIVE';
+  if (h.mode !== 'demo') b.classList.add('live');
+  if (h.mode === 'demo') {
+    const { samples } = await (await fetch('/api/samples')).json();
+    $('#samples').innerHTML = samples.map(s =>
+      `<button class="ghost" data-addr="${s.address}">Try sample: ${s.name}</button>`).join('');
+    document.querySelectorAll('#samples button').forEach(btn =>
+      btn.addEventListener('click', () => { $('#addr').value = btn.dataset.addr; run(); }));
+  }
+  const q = new URLSearchParams(location.search).get('address');
+  if (q) { $('#addr').value = q; run(); }
+}
+
+async function run() {
+  const addr = $('#addr').value.trim();
+  const out = $('#out');
+  if (!addr) return;
+  out.innerHTML = '<div class="card">Loading…</div>';
+  try {
+    const res = await fetch('/api/report?address=' + encodeURIComponent(addr));
+    const r = await res.json();
+    if (!res.ok) throw new Error(r.error || 'Request failed');
+    render(r);
+  } catch (e) {
+    out.innerHTML = `<div class="card err">${e.message}</div>`;
+  }
+}
+
+function render(r) {
+  const t = r.token;
+  const rows = r.factors.map(f => `
+    <tr>
+      <td style="min-width:150px"><b>${f.label}</b><br><span class="src">${f.source}</span></td>
+      <td style="min-width:170px"><span class="fbar"><div style="width:${(f.score / f.max) * 100}%"></div></span><b>${f.score}</b>/${f.max}</td>
+      <td>${f.detail}</td>
+    </tr>`).join('');
+  const flags = r.flags.length
+    ? r.flags.map(f => `<div class="flag">⚠ ${f}</div>`).join('')
+    : '<p class="ok">✓ No red flags triggered by the current rules.</p>';
+  $('#out').innerHTML = `
+    <div class="card">
+      <div class="head">
+        <div>
+          <div style="font-size:19px"><b>${t.name}</b> <span class="dim">(${t.symbol})</span></div>
+          <div class="price">${fmtPrice(t.priceUsd)} <span style="font-size:14px;color:${(t.priceChange24hPct || 0) >= 0 ? 'var(--good)' : 'var(--bad)'}">${(t.priceChange24hPct || 0).toFixed(1)}% / 24h</span></div>
+          <div class="dim">Market cap ${fmtUsd(t.marketCapUsd)} · FDV ${fmtUsd(t.fdvUsd)} · 24h volume ${fmtUsd(t.volume24hUsd)}</div>
+          <div class="dim" style="word-break:break-all">${t.address}</div>
+        </div>
+        <div class="scorebox">
+          <div class="score" style="color:${levelColor(r.level)}">${r.score}</div>
+          <div class="dim">/ 100 · ${r.level}</div>
+          <div class="bar"><div style="width:${r.score}%;background:${levelColor(r.level)}"></div></div>
+        </div>
+      </div>
+      ${t.closes && t.closes.length ? '<canvas id="spark"></canvas>' : ''}
+    </div>
+    <div class="card"><h3 style="margin:4px 0 8px">Red flags</h3>${flags}</div>
+    <div class="card"><h3 style="margin:4px 0 8px">Score breakdown — every number, with its source</h3>
+      <table><tr><th>Factor</th><th>Score</th><th>Evidence</th></tr>${rows}</table>
+      <p class="src" style="margin-top:10px">${r.attribution} · Generated ${new Date(r.generatedAt).toLocaleString()} · Mode: ${r.mode}</p>
+    </div>`;
+  if (t.closes && t.closes.length) drawSpark(t.closes);
+}
+
+function drawSpark(closes) {
+  const c = $('#spark'), ctx = c.getContext('2d');
+  const w = c.clientWidth * devicePixelRatio, h = 90 * devicePixelRatio;
+  c.width = w; c.height = h;
+  const min = Math.min(...closes), max = Math.max(...closes), span = (max - min) || 1;
+  ctx.beginPath();
+  closes.forEach((p, i) => {
+    const x = (i / (closes.length - 1)) * w;
+    const y = h - ((p - min) / span) * (h - 8 * devicePixelRatio) - 4 * devicePixelRatio;
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  ctx.strokeStyle = '#9945ff'; ctx.lineWidth = 2 * devicePixelRatio; ctx.stroke();
+}
+
+$('#f').addEventListener('submit', (e) => { e.preventDefault(); run(); });
+init();
+</script>
+</body>
+</html>
