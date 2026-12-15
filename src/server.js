@@ -45,6 +45,9 @@ export const server = createServer(async (req, res) => {
   }
 });
 
+// Vercel detects src/server.js as a function entrypoint and requires a default export.
+export default server;
+
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   server.listen(config.port, () => {
   console.log(`Solana Token Diligence dashboard: http://localhost:${config.port}`);
